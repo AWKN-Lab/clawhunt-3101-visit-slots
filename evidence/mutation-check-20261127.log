@@ -1,0 +1,6 @@
+A-phase: 32 passed in 0.11s
+M1-disable-batch-skip: returncode=1 restored_sha_ok=True
+M2-disable-close-cancel: returncode=1 restored_sha_ok=True
+M3-disable-phone-mask: returncode=1 restored_sha_ok=True
+caught 3/3 mutants
+MUTATION CHECK: PASS

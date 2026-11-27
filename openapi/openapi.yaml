@@ -1,0 +1,268 @@
+openapi: 3.0.3
+info:
+  title: 会员空间平台 · 参观时段排班与预约查询后台接口
+  description: ClawHunt #3101（任务编码 S4-SITE-038）样品 OpenAPI；前缀 /api/site-admin/visit，均须员工登录并具备 site_admin 权限，无权限返回 403。
+  version: 0.1.0
+servers:
+  - url: https://example.invalid
+    description: 样品占位，生产时替换为客户自有云地址
+paths:
+  /api/site-admin/visit/slots/batch:
+    post:
+      summary: 批量生成时段
+      security:
+        - site_admin: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date_from, date_to, weekdays, templates]
+              properties:
+                date_from:
+                  type: string
+                  format: date
+                date_to:
+                  type: string
+                  format: date
+                  description: 与 date_from 跨度不超过 60 天
+                weekdays:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 0
+                    maximum: 6
+                templates:
+                  type: array
+                  items:
+                    type: object
+                    required: [start_time, end_time, capacity]
+                    properties:
+                      start_time:
+                        type: string
+                        example: "09:00"
+                      end_time:
+                        type: string
+                        example: "10:00"
+                      capacity:
+                        type: integer
+                        minimum: 1
+                skip_dates:
+                  type: array
+                  items:
+                    type: string
+                    format: date
+                  description: 节假日列表，这些日期不生成时段
+      responses:
+        '201':
+          description: 生成完成；同日同时段已存在则跳过，不重复
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  created:
+                    type: integer
+                  skipped:
+                    type: integer
+                  slot_ids:
+                    type: array
+                    items:
+                      type: string
+        '403':
+          description: 无 site_admin 权限
+        '422':
+          description: 跨度超过 60 天、日期非法或模板非法
+  /api/site-admin/visit/slots/{slot_id}/close:
+    post:
+      summary: 关闭时段
+      security:
+        - site_admin: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  description: 关闭原因，必填
+      responses:
+        '200':
+          description: 已确认预约逐个改为 cancelled，cancelled_reason 记为时段关闭，每个预约发出 1 次取消通知事件
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  slot_id:
+                    type: string
+                  cancelled_count:
+                    type: integer
+                  events_emitted:
+                    type: integer
+        '403':
+          description: 无 site_admin 权限
+        '404':
+          description: 时段不存在
+        '422':
+          description: reason 缺失
+  /api/site-admin/visit/bookings:
+    get:
+      summary: 预约查询（分页）
+      security:
+        - site_admin: []
+      parameters:
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [confirmed, cancelled, checked_in, no_show]
+        - name: source
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: 访客姓名只返回首字，其余以星号代替；手机号只返回后 4 位
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  page_size:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        booking_no:
+                          type: string
+                        visit_date:
+                          type: string
+                        slot:
+                          type: string
+                        visitor_name:
+                          type: string
+                          example: "张**"
+                        phone:
+                          type: string
+                          example: "****8000"
+                        company:
+                          type: string
+                        headcount:
+                          type: integer
+                        verify_code:
+                          type: string
+                        status:
+                          type: string
+                        source:
+                          type: string
+        '403':
+          description: 无 site_admin 权限
+  /api/site-admin/visit/bookings/export:
+    post:
+      summary: 导出指定日期到访名单 CSV
+      security:
+        - site_admin: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date]
+              properties:
+                date:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: CSV 列为时段、打码姓名、公司、人数、核验码，不含完整手机号；每次导出写审计日志
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  date:
+                    type: string
+                  rows:
+                    type: integer
+                  csv:
+                    type: string
+        '403':
+          description: 无 site_admin 权限
+  /api/site-admin/visit/bookings/{booking_no}/mark:
+    post:
+      summary: 人工补录到访状态
+      description: 把 confirmed 改为 checked_in 或 no_show，供前台未使用接待端设备时人工补录。
+      security:
+        - site_admin: []
+      parameters:
+        - name: booking_no
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target:
+                  type: string
+                  enum: [checked_in, no_show]
+      responses:
+        '200':
+          description: 补录成功
+        '403':
+          description: 无 site_admin 权限
+        '404':
+          description: 预约不存在
+        '409':
+          description: 预约不是 confirmed，不可补录
+        '422':
+          description: target 非法
+components:
+  securitySchemes:
+    site_admin:
+      type: http
+      scheme: bearer
+      description: 员工登录凭证，须具备 site_admin 角色（S2-IAM）
